@@ -3,8 +3,13 @@
 
 Usage: python3 tools/build_archive.py <path to rczc-dharma-archive> [--transcripts rf|all|none]
 
-Writes data/index.json (one entry per talk) and data/talks/<slug>.json (one file per
-talk, loaded when a visitor opens it). Python stdlib only.
+Writes data/index.json (one entry per talk), data/talks/<slug>.json (one file per
+talk, loaded when a visitor opens it) and data/latest.json (the newest talk, for the
+homepage card). Python stdlib only.
+
+Each talk's slug (its web address) is made from its date and title the first time it's
+built, then kept in data/slugs.json under the talk's filename. A later title change keeps
+the old slug, so links people have shared keep working. Renaming the file starts fresh.
 
 --transcripts rf    (default) full text only for talks with a reader-friendly version
 --transcripts all   full text for every talk (verbatim when there's no reader-friendly)
@@ -130,18 +135,24 @@ def main():
     if os.path.isdir(os.path.join(OUT, "talks")):
         shutil.rmtree(os.path.join(OUT, "talks"))
     os.makedirs(os.path.join(OUT, "talks"))
-    index, slugs, weak = [], set(), 0
-    for fn in sorted(os.listdir(talks_dir)):
-        if not fn.endswith(".md"):
-            continue
+    index, weak = [], 0
+    files = sorted(fn for fn in os.listdir(talks_dir) if fn.endswith(".md"))
+    slug_file = os.path.join(OUT, "slugs.json")
+    known = json.load(open(slug_file, encoding="utf-8")) if os.path.exists(slug_file) else {}
+    known = {fn: s for fn, s in known.items() if fn in files}
+    slugs = set(known.values())
+    for fn in files:
         meta, body = frontmatter(open(os.path.join(talks_dir, fn), encoding="utf-8").read())
         sec = sections(body)
         head = sec["_head"]
         speaker, date = meta.get("speaker", ""), meta.get("date", "")
-        slug = slugify(f"{date}-{meta.get('title', fn)}")
-        while slug in slugs:
-            slug += "-2"
-        slugs.add(slug)
+        slug = known.get(fn)
+        if not slug:
+            slug = slugify(f"{date}-{meta.get('title', fn)}")
+            while slug in slugs:
+                slug += "-2"
+            slugs.add(slug)
+            known[fn] = slug
         blocks = verbatim_blocks(sec.get("Transcript", ""))
         rf = sec.get("Reader-friendly transcript", "")
         paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n", rf) if p.strip()]
@@ -182,6 +193,11 @@ def main():
     index.sort(key=lambda t: t["date"], reverse=True)
     with open(os.path.join(OUT, "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, separators=(",", ":"))
+    with open(slug_file, "w", encoding="utf-8") as f:
+        json.dump(dict(sorted(known.items())), f, ensure_ascii=False, indent=0)
+    if index:
+        with open(os.path.join(OUT, "latest.json"), "w", encoding="utf-8") as f:
+            json.dump(index[0], f, ensure_ascii=False, separators=(",", ":"))
     counts = {m: sum(1 for t in index if t["text"] == m) for m in ("rf", "verbatim", "none")}
     print(f"{len(index)} talks: {counts}; {weak} without alignment", file=sys.stderr)
 
