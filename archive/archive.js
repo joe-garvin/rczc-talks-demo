@@ -33,6 +33,7 @@
   const toast = msg => { let el = $(".toast"); if (!el) { el = document.createElement("div"); el.className = "toast"; el.setAttribute("role", "status"); root.appendChild(el); } el.textContent = msg; el.classList.add("on"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("on"), 2400); };
 
   let T = [], cleanup = () => {};
+  const ser = t => [].concat(t.series || []).filter(Boolean);
   const tally = key => { const m = new Map(); T.forEach(t => [].concat(t[key]).filter(Boolean).forEach(v => m.set(v, (m.get(v) || 0) + 1))); return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); };
 
   root.innerHTML = '<div class="rza-loading">Loading the talk archive…</div>';
@@ -123,12 +124,12 @@
       const words = q.split(/\s+/).filter(Boolean);
       let hits = T.filter(t => {
         if (o.teacher && t.speaker !== o.teacher) return false;
-        if (o.series && t.series !== o.series) return false;
+        if (o.series && !ser(t).includes(o.series)) return false;
         if (o.theme && !t.themes.includes(o.theme)) return false;
         if (o.text && !t.texts.includes(o.text)) return false;
         if (o.year && !t.date.startsWith(o.year)) return false;
         if (!words.length) return true;
-        const hay = [t.title, t.speaker, t.series, t.summary, t.themes.join(" "), t.texts.join(" "), t.figures.join(" ")].join(" ").toLowerCase();
+        const hay = [t.title, t.speaker, ser(t).join(" "), t.summary, t.themes.join(" "), t.texts.join(" "), t.figures.join(" ")].join(" ").toLowerCase();
         return words.every(w => hay.includes(w));
       });
       if (words.length) hits = hits.map(t => [t, words.reduce((s, w) => s + (t.title.toLowerCase().includes(w) ? 5 : 0) + (t.speaker.toLowerCase().includes(w) ? 3 : 0) + 1, 0)]).sort((a, b) => b[1] - a[1] || (a[0].date < b[0].date ? 1 : -1)).map(x => x[0]);
@@ -147,7 +148,7 @@
   function row(t, words) {
     const hl = s => words && words.length ? esc(s).replace(new RegExp(`(${words.map(w => esc(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"), "<mark>$1</mark>") : esc(s);
     return `<a class="row" href="#/talk/${t.id}"><h3>${hl(t.title)}</h3>
-      <p class="date">${hl(t.speaker)} · ${fmtDate(t.date)}${t.minutes ? " · " + t.minutes + " min" : ""}${t.series ? " · " + esc(t.series) : ""}${t.text === "rf" ? "" : ' · <span class="noted">summary and audio</span>'}</p>
+      <p class="date">${hl(t.speaker)} · ${fmtDate(t.date)}${t.minutes ? " · " + t.minutes + " min" : ""}${ser(t).length ? " · " + ser(t).map(esc).join(", ") : ""}${t.text === "rf" ? "" : ' · <span class="noted">summary and audio</span>'}</p>
       ${words ? `<p class="sum">${hl(t.summary)}</p>` : ""}</a>`;
   }
 
@@ -174,7 +175,7 @@
       <div class="talk-head">
         <div class="eyebrow">${esc(D.speaker)}</div>
         <h1>${esc(D.title)}</h1>
-        <div class="meta">${[fmtDate(D.date, true), D.series, mins].filter(Boolean).map(esc).join(" · ")}</div>
+        <div class="meta">${[fmtDate(D.date, true), ser(D).join(", "), mins].filter(Boolean).map(esc).join(" · ")}</div>
       </div>
       ${D.audio ? `
       <div class="player" role="group" aria-label="Audio player">
@@ -206,14 +207,14 @@
           ${D.themes.length ? `<div class="box"><h2>Themes</h2><div class="body">${D.themes.map(t => `<a class="chip" href="#/?theme=${encodeURIComponent(t)}">${esc(t)}</a>`).join("")}</div></div>` : ""}
           ${D.texts.length + D.figures.length ? `<div class="box ochre"><h2>Texts and Figures</h2><div class="body">${D.texts.map(t => `<a class="chip" href="#/?text=${encodeURIComponent(t)}">${esc(t)}</a>`).join("")}${D.figures.map(t => `<a class="chip" href="#/?q=${encodeURIComponent(t)}">${esc(t)}</a>`).join("")}</div></div>` : ""}
           ${D.topics.length ? `<div class="box olive"><h2>Key Topics</h2><div class="body"><ul>${D.topics.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div></div>` : ""}
-          <div class="box"><h2>${D.series ? "More in This Series" : "Related Talks"}</h2><div class="body"><ul class="related"></ul></div></div>
+          <div class="box"><h2>${ser(D).length ? "More in This Series" : "Related Talks"}</h2><div class="body"><ul class="related"></ul></div></div>
           ${CORR ? `<a class="fix" href="mailto:${esc(CORR)}?subject=${encodeURIComponent("Transcript correction: " + D.title + " (" + D.date + ")")}">Report a correction</a>` : ""}
         </aside>
       </div>`;
 
     // Related: the rest of the series in order, otherwise talks sharing the most themes and texts
     let rel;
-    if (D.series) rel = T.filter(t => t.series === D.series && t.id !== D.id).sort((a, b) => a.date < b.date ? -1 : 1).slice(0, 8);
+    if (ser(D).length) rel = T.filter(t => t.id !== D.id && ser(t).some(s => ser(D).includes(s))).sort((a, b) => a.date < b.date ? -1 : 1).slice(0, 8);
     else rel = T.filter(t => t.id !== D.id && t.text === "rf").map(t => [t, t.themes.filter(x => D.themes.includes(x)).length + t.texts.filter(x => D.texts.includes(x)).length * 2 + (t.speaker === D.speaker ? 1 : 0)]).filter(x => x[1] >= 3).sort((a, b) => b[1] - a[1] || (a[0].date < b[0].date ? 1 : -1)).slice(0, 5).map(x => x[0]);
     $(".related").innerHTML = rel.map(t => `<li><a href="#/talk/${t.id}">${esc(t.title)}</a><small>${esc(t.speaker)} · ${fmtDate(t.date)}</small></li>`).join("");
     if (!rel.length) $(".related").closest(".box").remove();

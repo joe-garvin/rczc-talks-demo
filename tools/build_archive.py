@@ -24,18 +24,38 @@ def slugify(s):
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:90]
 
+def unquote(v):
+    v = v.strip()
+    if len(v) > 1 and v[0] == v[-1] == '"':
+        return v[1:-1].replace('\\"', '"')
+    if len(v) > 1 and v[0] == v[-1] == "'":
+        return v[1:-1].replace("''", "'")
+    return v
+
 def frontmatter(text):
+    """Flat YAML: key: value, inline lists [a, b] and block lists (  - a)."""
     m = re.match(r"---\n(.*?)\n---\n", text, re.S)
-    meta = {}
+    meta, key = {}, None
     if m:
         for line in m.group(1).split("\n"):
-            if ":" in line and not line.startswith(" "):
+            item = re.match(r"\s+- (.*)$", line)
+            if item and key:
+                if not isinstance(meta.get(key), list):
+                    meta[key] = [meta[key]] if meta.get(key) else []
+                meta[key].append(unquote(item.group(1)))
+            elif ":" in line and not line.startswith(" "):
                 k, v = line.split(":", 1)
-                v = v.strip()
-                if v.startswith('"') and v.endswith('"'):
-                    v = v[1:-1].replace('\\"', '"')
-                meta[k.strip()] = v
+                key, v = k.strip(), v.strip()
+                if v.startswith("[") and v.endswith("]"):
+                    meta[key] = [unquote(x) for x in re.findall(r'"(?:[^"\\]|\\.)*"|\'(?:[^\']|\'\')*\'|[^,]+', v[1:-1]) if x.strip()]
+                else:
+                    meta[key] = unquote(v)
     return meta, text[m.end():] if m else text
+
+def as_list(v):
+    if isinstance(v, list):
+        return [x for x in v if x]
+    return [v] if v else []
 
 def sections(body):
     parts = re.split(r"^## (.+)$", body, flags=re.M)
@@ -168,7 +188,7 @@ def main():
         mode = ("rf" if paras else "verbatim") if show_text else "none"
         entry = {
             "id": slug, "title": meta.get("title", ""), "speaker": speaker, "date": date,
-            "series": meta.get("series", ""), "summary": summary,
+            "series": as_list(meta.get("series")), "summary": summary,
             "themes": links(head, "Themes"), "texts": links(head, "Texts"),
             "figures": links(head, "Figures"), "minutes": round(duration / 60) if duration else 0,
             "text": mode, "format": meta.get("format", ""),
